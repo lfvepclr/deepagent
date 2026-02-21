@@ -1,0 +1,762 @@
+在 Web Components + ES Modules + Shoelace 技术栈下，CSS 组件化、状态管理和代码规范的最佳实践如下：
+
+---
+
+一、CSS 组件化方案
+
+方案 1：CSS Shadow Parts（推荐）
+
+Shoelace 组件暴露了 `part` 属性，可通过 `::part()` 从外部样式化内部结构。
+
+```html
+<!-- chat-message.js -->
+import { LitElement, html, css } from 'lit';
+
+export class ChatMessage extends LitElement {
+  static styles = css`
+    :host {
+      display: flex;
+      margin-bottom: var(--spacing-md, 1rem);
+    }
+    
+    .message-bubble {
+      background: var(--bubble-bg, #f0f0f0);
+      border-radius: var(--radius-lg, 12px);
+      padding: var(--spacing-sm, 0.75rem) var(--spacing-md, 1rem);
+      max-width: 70%;
+      word-wrap: break-word;
+    }
+    
+    /* 暴露给外部样式化的部分 */
+    .avatar { 
+      part: avatar; 
+    }
+    .content { 
+      part: content; 
+    }
+    .timestamp { 
+      part: timestamp; 
+    }
+  `;
+
+  static properties = {
+    message: { type: Object },
+    isSelf: { type: Boolean, reflect: true }
+  };
+
+  render() {
+    return html`
+      <div class="message-bubble" part="bubble">
+        <img 
+          class="avatar" 
+          part="avatar"
+          src="${this.message.avatar}" 
+          alt="${this.message.username}"
+        />
+        <div class="content" part="content">
+          <strong part="username">${this.message.username}</strong>
+          <p part="text">${this.message.text}</p>
+        </div>
+        <time class="timestamp" part="timestamp">
+          ${this.formatTime(this.message.time)}
+        </time>
+      </div>
+    `;
+  }
+}
+customElements.define('chat-message', ChatMessage);
+```
+
+外部样式化：
+
+```html
+<style>
+  /* 通过 ::part 从外部样式化 Shadow DOM 内部 */
+  chat-message::part(bubble) {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: white;
+    box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
+  }
+  
+  chat-message::part(timestamp) {
+    font-size: 0.75rem;
+    opacity: 0.8;
+  }
+  
+  /* 自己发送的消息右对齐 */
+  chat-message[is-self]::part(bubble) {
+    background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%);
+    margin-left: auto;
+  }
+</style>
+```
+
+---
+
+方案 2：CSS 自定义属性（变量）主题系统
+
+```javascript
+// chat-app.js
+import { LitElement, html, css } from 'lit';
+
+export class ChatApp extends LitElement {
+  static styles = css`
+    :host {
+      /* 定义组件级 CSS 变量 */
+      --chat-bg: var(--sl-color-neutral-0);
+      --chat-border: var(--sl-color-neutral-200);
+      --bubble-self-bg: var(--sl-color-primary-600);
+      --bubble-other-bg: var(--sl-color-neutral-100);
+      --spacing-xs: var(--sl-spacing-x-small);
+      --spacing-sm: var(--sl-spacing-small);
+      --spacing-md: var(--sl-spacing-medium);
+      
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background: var(--chat-bg);
+    }
+    
+    .header {
+      border-bottom: 1px solid var(--chat-border);
+      padding: var(--spacing-md);
+    }
+    
+    .message-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: var(--spacing-md);
+    }
+    
+    .input-area {
+      border-top: 1px solid var(--chat-border);
+      padding: var(--spacing-md);
+      background: var(--sl-color-neutral-50);
+    }
+  `;
+  
+  render() {
+    return html`
+      <div class="header">
+        <sl-avatar label="群聊"></sl-avatar>
+        <span>前端技术交流群 (12)</span>
+      </div>
+      
+      <div class="message-list" id="messageList">
+        <!-- 消息列表 -->
+      </div>
+      
+      <div class="input-area">
+        <sl-input 
+          placeholder="输入消息..." 
+          clearable
+          @sl-keydown=${this.handleKeydown}
+        >
+          <sl-icon-button 
+            slot="suffix" 
+            name="send" 
+            @click=${this.sendMessage}
+          ></sl-icon-button>
+        </sl-input>
+      </div>
+    `;
+  }
+}
+```
+
+---
+
+方案 3：使用 Shoelace 的 CSS 工具类
+
+```html
+<!-- 直接使用 Shoelace 的设计令牌 -->
+<div class="sl-p-medium sl-border-top sl-border-color-neutral-200">
+  <sl-textarea 
+    class="sl-mb-small"
+    placeholder="支持 Markdown..."
+    rows="3"
+  ></sl-textarea>
+  <div class="sl-flex sl-justify-end sl-gap-small">
+    <sl-button size="small" variant="default">取消</sl-button>
+    <sl-button size="small" variant="primary">发送</sl-button>
+  </div>
+</div>
+```
+
+---
+
+二、状态管理方案
+
+方案 1：Lit 内置响应式（简单场景）
+
+```javascript
+// chat-store.js - 简单的中央状态
+class ChatStore extends EventTarget {
+  constructor() {
+    super();
+    this.state = {
+      messages: [],
+      currentUser: null,
+      isConnected: false,
+      unreadCount: 0
+    };
+  }
+
+  getState() {
+    return { ...this.state };
+  }
+
+  setState(updates) {
+    this.state = { ...this.state, ...updates };
+    this.dispatchEvent(new CustomEvent('change', { 
+      detail: this.state 
+    }));
+  }
+
+  addMessage(message) {
+    this.setState({
+      messages: [...this.state.messages, message],
+      unreadCount: this.state.unreadCount + 1
+    });
+  }
+
+  clearUnread() {
+    this.setState({ unreadCount: 0 });
+  }
+}
+
+export const store = new ChatStore();
+```
+
+组件中使用：
+
+```javascript
+// chat-window.js
+import { LitElement, html } from 'lit';
+import { store } from './chat-store.js';
+
+export class ChatWindow extends LitElement {
+  static properties = {
+    messages: { state: true },
+    unreadCount: { state: true }
+  };
+
+  connectedCallback() {
+    super.connectedCallback();
+    this._unsubscribe = () => {
+      store.removeEventListener('change', this._handleChange);
+    };
+    store.addEventListener('change', this._handleChange);
+    this._syncState();
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this._unsubscribe();
+  }
+
+  _handleChange = (e) => {
+    this._syncState(e.detail);
+  };
+
+  _syncState(state = store.getState()) {
+    this.messages = state.messages;
+    this.unreadCount = state.unreadCount;
+  }
+
+  render() {
+    return html`
+      <div class="chat-container">
+        ${this.messages.map(msg => html`
+          <chat-message 
+            .message=${msg}
+            ?is-self=${msg.userId === store.getState().currentUser?.id}
+          ></chat-message>
+        `)}
+        
+        ${this.unreadCount > 0 ? html`
+          <sl-badge pill variant="primary" class="unread-badge">
+            ${this.unreadCount} 条新消息
+          </sl-badge>
+        ` : ''}
+      </div>
+    `;
+  }
+}
+```
+
+---
+
+方案 2：RxJS 响应式流（复杂场景）
+
+```javascript
+// chat-service.js
+import { BehaviorSubject, distinctUntilChanged, map } from 'rxjs';
+
+class ChatService {
+  constructor() {
+    this._state$ = new BehaviorSubject({
+      messages: [],
+      users: new Map(),
+      typingUsers: new Set(),
+      connectionStatus: 'disconnected'
+    });
+    
+    this.state$ = this._state$.asObservable();
+  }
+
+  // 选择器：只订阅特定状态片段
+  selectMessages$() {
+    return this.state$.pipe(
+      map(s => s.messages),
+      distinctUntilChanged()
+    );
+  }
+
+  selectTypingUsers$() {
+    return this.state$.pipe(
+      map(s => Array.from(s.typingUsers)),
+      distinctUntilChanged()
+    );
+  }
+
+  addMessage(text) {
+    const current = this._state$.value;
+    const newMessage = {
+      id: crypto.randomUUID(),
+      text,
+      userId: current.currentUserId,
+      timestamp: Date.now()
+    };
+    
+    this._state$.next({
+      ...current,
+      messages: [...current.messages, newMessage]
+    });
+    
+    // 发送到服务器
+    this.ws.send(JSON.stringify(newMessage));
+  }
+
+  setTyping(isTyping) {
+    const current = this._state$.value;
+    const typingUsers = new Set(current.typingUsers);
+    
+    if (isTyping) {
+      typingUsers.add(current.currentUserId);
+    } else {
+      typingUsers.delete(current.currentUserId);
+    }
+    
+    this._state$.next({ ...current, typingUsers });
+  }
+}
+
+export const chatService = new ChatService();
+```
+
+组件订阅：
+
+```javascript
+import { LitElement, html } from 'lit';
+import { chatService } from './chat-service.js';
+import { subscribe } from 'lit-observable'; // 或自己实现
+
+export class ChatInput extends LitElement {
+  static properties = {
+    isTyping: { state: true }
+  };
+
+  connectedCallback() {
+    super.connectedCallback();
+    this._sub = chatService.selectTypingUsers$().subscribe(users => {
+      this.isTyping = users.size > 0;
+      this.requestUpdate();
+    });
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this._sub.unsubscribe();
+  }
+
+  render() {
+    return html`
+      <div class="input-wrapper">
+        ${this.isTyping ? html`
+          <div class="typing-indicator">
+            <sl-spinner size="small"></sl-spinner>
+            对方正在输入...
+          </div>
+        ` : ''}
+        
+        <sl-textarea
+          @sl-input=${this.handleInput}
+          @sl-change=${() => chatService.setTyping(false)}
+        ></sl-textarea>
+      </div>
+    `;
+  }
+
+  handleInput(e) {
+    const hasText = e.target.value.length > 0;
+    chatService.setTyping(hasText);
+  }
+}
+```
+
+---
+
+方案 3：使用 Signal（超轻量响应式）
+
+```javascript
+// signals.js - 极简实现
+const context = [];
+
+export function signal(initialValue) {
+  const subscribers = new Set();
+  let value = initialValue;
+  
+  return {
+    get value() {
+      const current = context[context.length - 1];
+      if (current) subscribers.add(current);
+      return value;
+    },
+    set value(newValue) {
+      if (value === newValue) return;
+      value = newValue;
+      subscribers.forEach(fn => fn());
+    }
+  };
+}
+
+export function effect(fn) {
+  const execute = () => {
+    context.push(execute);
+    fn();
+    context.pop();
+  };
+  execute();
+}
+
+export function computed(fn) {
+  const s = signal();
+  effect(() => s.value = fn());
+  return s;
+}
+```
+
+使用：
+
+```javascript
+// chat-state.js
+import { signal, computed } from './signals.js';
+
+export const messages = signal([]);
+export const currentUser = signal(null);
+
+export const messageCount = computed(() => messages.value.length);
+export const unreadMessages = computed(() => 
+  messages.value.filter(m => !m.read && m.userId !== currentUser.value?.id)
+);
+
+// 组件中
+import { effect } from './signals.js';
+import { messages } from './chat-state.js';
+
+export class ChatList extends LitElement {
+  connectedCallback() {
+    super.connectedCallback();
+    // 自动追踪依赖，messages 变化时更新
+    effect(() => {
+      this.messageList = messages.value;
+      this.requestUpdate();
+    });
+  }
+}
+```
+
+---
+
+三、完整聊天窗口实现示例
+
+```javascript
+// components/chat-app.js
+import { LitElement, html, css } from 'lit';
+import { store } from '../store/chat-store.js';
+import './chat-message.js';
+import './chat-input.js';
+
+export class ChatApp extends LitElement {
+  static styles = css`
+    :host {
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      height: 100vh;
+      background: var(--sl-color-neutral-50);
+      font-family: var(--sl-font-sans);
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      gap: var(--sl-spacing-medium);
+      padding: var(--sl-spacing-medium);
+      background: var(--sl-color-neutral-0);
+      border-bottom: 1px solid var(--sl-color-neutral-200);
+      box-shadow: var(--sl-shadow-small);
+    }
+
+    .message-container {
+      overflow-y: auto;
+      padding: var(--sl-spacing-medium);
+      display: flex;
+      flex-direction: column;
+      gap: var(--sl-spacing-small);
+    }
+
+    .empty-state {
+      text-align: center;
+      color: var(--sl-color-neutral-500);
+      margin: auto;
+    }
+  `;
+
+  static properties = {
+    messages: { state: true },
+    currentUser: { state: true }
+  };
+
+  connectedCallback() {
+    super.connectedCallback();
+    store.addEventListener('change', this._updateState);
+    this._updateState();
+  }
+
+  _updateState = () => {
+    const state = store.getState();
+    this.messages = state.messages;
+    this.currentUser = state.currentUser;
+  };
+
+  render() {
+    return html`
+      <header class="header">
+        <sl-avatar 
+          image=${this.currentUser?.avatar || ''}
+          label=${this.currentUser?.name || 'User'}
+        ></sl-avatar>
+        <div>
+          <div class="font-bold">${this.currentUser?.name || '未登录'}</div>
+          <sl-badge variant="success" pill>在线</sl-badge>
+        </div>
+      </header>
+
+      <main class="message-container" id="scrollContainer">
+        ${this.messages.length === 0 ? html`
+          <div class="empty-state">
+            <sl-icon name="chat-square-text" style="font-size: 3rem;"></sl-icon>
+            <p>暂无消息，开始聊天吧</p>
+          </div>
+        ` : this.messages.map(msg => html`
+          <chat-message
+            .message=${msg}
+            ?is-self=${msg.userId === this.currentUser?.id}
+            @reply=${() => this.handleReply(msg)}
+          ></chat-message>
+        `)}
+      </main>
+
+      <chat-input @send=${this.handleSend}></chat-input>
+    `;
+  }
+
+  updated() {
+    // 自动滚动到底部
+    const container = this.shadowRoot.getElementById('scrollContainer');
+    container.scrollTop = container.scrollHeight;
+  }
+
+  handleSend(e) {
+    store.addMessage({
+      text: e.detail.text,
+      userId: this.currentUser.id,
+      timestamp: Date.now()
+    });
+  }
+}
+customElements.define('chat-app', ChatApp);
+```
+
+```javascript
+// components/chat-message.js
+import { LitElement, html, css } from 'lit';
+
+export class ChatMessage extends LitElement {
+  static styles = css`
+    :host {
+      display: flex;
+      gap: var(--sl-spacing-small);
+      max-width: 80%;
+    }
+
+    :host([is-self]) {
+      flex-direction: row-reverse;
+      align-self: flex-end;
+    }
+
+    .bubble {
+      background: var(--sl-color-neutral-100);
+      border-radius: var(--sl-border-radius-large);
+      padding: var(--sl-spacing-small) var(--sl-spacing-medium);
+      position: relative;
+    }
+
+    :host([is-self]) .bubble {
+      background: var(--sl-color-primary-600);
+      color: white;
+    }
+
+    .time {
+      font-size: var(--sl-font-size-x-small);
+      color: var(--sl-color-neutral-500);
+      margin-top: var(--sl-spacing-2x-small);
+    }
+
+    :host([is-self]) .time {
+      color: var(--sl-color-primary-100);
+    }
+  `;
+
+  static properties = {
+    message: { type: Object },
+    isSelf: { type: Boolean, reflect: true }
+  };
+
+  render() {
+    return html`
+      <sl-avatar 
+        image=${this.message.avatar} 
+        label=${this.message.username}
+        style="--size: 2rem;"
+      ></sl-avatar>
+      
+      <div class="bubble">
+        <div class="font-medium text-sm">${this.message.username}</div>
+        <div class="text-base">${this.message.text}</div>
+        <div class="time">${this.formatTime(this.message.timestamp)}</div>
+      </div>
+
+      <sl-dropdown>
+        <sl-button slot="trigger" variant="text" size="small">
+          <sl-icon name="three-dots-vertical"></sl-icon>
+        </sl-button>
+        <sl-menu>
+          <sl-menu-item @click=${() => this.dispatchEvent(new CustomEvent('reply'))}>
+            回复
+          </sl-menu-item>
+          <sl-menu-item>复制</sl-menu-item>
+          <sl-divider></sl-divider>
+          <sl-menu-item variant="danger">删除</sl-menu-item>
+        </sl-menu>
+      </sl-dropdown>
+    `;
+  }
+
+  formatTime(timestamp) {
+    return new Date(timestamp).toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  }
+}
+customElements.define('chat-message', ChatMessage);
+```
+
+---
+
+四、项目规范建议
+
+```
+project/
+├── components/           # Web Components
+│   ├── chat-app.js      # 主容器
+│   ├── chat-message.js  # 消息项
+│   ├── chat-input.js    # 输入区
+│   └── ui/              # 通用 UI 组件
+│       ├── user-avatar.js
+│       └── typing-indicator.js
+├── store/               # 状态管理
+│   ├── chat-store.js    # 中央状态
+│   └── signals.js       # 响应式原语
+├── services/            # 业务逻辑
+│   ├── websocket.js     # WebSocket 连接
+│   └── api.js           # HTTP API
+├── styles/              # 主题/变量
+│   ├── tokens.css       # Shoelace 变量覆盖
+│   └── chat-theme.css   # 组件级样式
+└── utils/               # 工具函数
+    ├── date.js
+    └── dom.js
+```
+
+命名规范：
+- 组件：`kebab-case`（`chat-message.js`）
+- 类名：`PascalCase`（`ChatMessage`）
+- 自定义事件：`sl-` 前缀（Shoelace）或 `app-` 前缀（业务）
+- CSS 变量：`--[组件]-[属性]`（`--chat-bubble-bg`）
+
+需要我展开某个具体部分吗？比如 WebSocket 实时同步、消息虚拟滚动、或文件上传功能？
+
+User:
+需要我展开某个具体部分吗？比如 WebSocket 实时同步、消息虚拟滚动、或文件上传功能？
+全部展开
+
+Kimi:
+以下是完整的 Web Components + ES Modules + Shoelace 聊天应用实现，包含 WebSocket 实时同步、消息虚拟滚动和文件上传功能。
+
+一、项目结构
+chat-app/├── index.html├── css/│   └── tokens.css          # Shoelace 主题变量├── js/│   ├── main.js             # 应用入口│   ├── components/│   │   ├── chat-app.js     # 主容器│   │   ├── chat-message.js # 消息项│   │   ├── chat-input.js   # 输入区（含文件上传）│   │   ├── chat-list.js    # 消息列表（虚拟滚动）│   │   └── chat-typing.js  # 正在输入指示器│   ├── store/│   │   ├── chat-store.js   # 中央状态管理│   │   └── signals.js      # 轻量级 Signal 实现│   ├── services/│   │   ├── websocket.js    # WebSocket 管理│   │   ├── api.js          # HTTP API│   │   └── upload.js       # 文件上传│   └── utils/│       ├── virtual-scroll.js # 虚拟滚动引擎│       ├── date.js         # 时间格式化│       └── throttle.js     # 节流函数
+
+二、核心基础设施
+1. Signal 响应式系统 (js/store/signals.js)
+// 轻量级 Signal 实现，替代 RxJS/Vuexconst context = [];const batchedEffects = new Set();let batchScheduled = false;function scheduleBatch() {  if (batchScheduled) return;  batchScheduled = true;  queueMicrotask(() => {    batchScheduled = false;    batchedEffects.forEach(fn => fn());    batchedEffects.clear();  });}export function signal(initialValue, options = {}) {  const subscribers = new Set();  let value = initialValue;  const { equals = Object.is } = options;    return {    get value() {      const current = context[context.length - 1];      if (current) subscribers.add(current);      return value;    },    set value(newValue) {      if (equals(value, newValue)) return;      value = newValue;      subscribers.forEach(fn => batchedEffects.add(fn));      scheduleBatch();    },    peek() {      return value;    },    subscribe(fn) {      subscribers.add(fn);      return () => subscribers.delete(fn);    }  };}export function effect(fn) {  const execute = () => {    context.push(execute);    try {      fn();    } finally {      context.pop();    }  };  execute();    // 返回清理函数  return () => {    // 实际实现需要更复杂的清理逻辑  };}export function computed(fn) {  const s = signal();  effect(() => {    s.value = fn();  });  return s;}// 派生工具export function batch(fn) {  const prevBatch = batchScheduled;  batchScheduled = true;  try {    fn();  } finally {    if (!prevBatch) {      batchScheduled = false;      batchedEffects.forEach(fn => fn());      batchedEffects.clear();    }  }}
+
+2. 中央状态管理 (js/store/chat-store.js)
+import { signal, computed, batch } from './signals.js';// ==================== State ====================export const currentUser = signal(null);export const messages = signal([]);export const connectionStatus = signal('disconnected'); // 'connected' | 'disconnected' | 'connecting'export const typingUsers = signal(new Map()); // userId -> { name, timestamp }export const uploadProgress = signal(new Map()); // fileId -> { loaded, total, status }export const activeRoom = signal('general');// ==================== Computed ====================export const sortedMessages = computed(() =>   [...messages.value].sort((a, b) => a.timestamp - b.timestamp));export const unreadCount = computed(() => {  const lastRead = messages.value.findLastIndex(m => m.read);  return messages.value.length - lastRead - 1;});export const isAnyoneTyping = computed(() => typingUsers.value.size > 0);export const messagesByDate = computed(() => {  const groups = new Map();  sortedMessages.value.forEach(msg => {    const date = new Date(msg.timestamp).toDateString();    if (!groups.has(date)) groups.set(date, []);    groups.get(date).push(msg);  });  return groups;});// ==================== Actions ====================export function addMessage(message, fromRemote = false) {  batch(() => {    const existing = messages.value.find(m => m.id === message.id);    if (existing) return; // 去重        messages.value = [...messages.value, {      ...message,      status: fromRemote ? 'received' : 'sending',      read: fromRemote ? false : true    }];        if (fromRemote) {      // 播放提示音      playNotificationSound();    }  });}export function updateMessageStatus(messageId, status) {  messages.value = messages.value.map(m =>     m.id === messageId ? { ...m, status } : m  );}export function setTyping(userId, userInfo, isTyping) {  const current = new Map(typingUsers.value);  if (isTyping) {    current.set(userId, { ...userInfo, timestamp: Date.now() });  } else {    current.delete(userId);  }  typingUsers.value = current;}export function clearOldTypingUsers() {  const now = Date.now();  const current = new Map(typingUsers.value);  let changed = false;    for (const [id, info] of current) {    if (now - info.timestamp > 5000) {      current.delete(id);      changed = true;    }  }    if (changed) typingUsers.value = current;}export function markAllRead() {  messages.value = messages.value.map(m => ({ ...m, read: true }));}export function setUploadProgress(fileId, progress) {  const current = new Map(uploadProgress.value);  current.set(fileId, progress);  uploadProgress.value = current;}export function removeUploadProgress(fileId) {  const current = new Map(uploadProgress.value);  current.delete(fileId);  uploadProgress.value = current;}// ==================== Helpers ====================function playNotificationSound() {  const audio = new Audio('/sounds/notification.mp3');  audio.volume = 0.3;  audio.play().catch(() => {}); // 忽略自动播放限制错误}// 清理过期输入状态（每3秒检查一次）setInterval(clearOldTypingUsers, 3000);
+
+3. WebSocket 服务 (js/services/websocket.js)
+import {   connectionStatus,   addMessage,   setTyping,   currentUser,  updateMessageStatus,  activeRoom} from '../store/chat-store.js';class WebSocketService extends EventTarget {  constructor() {    super();    this.ws = null;    this.reconnectAttempts = 0;    this.maxReconnectAttempts = 5;    this.reconnectDelay = 1000;    this.heartbeatInterval = null;    this.messageQueue = []; // 离线消息队列  }  connect(url) {    connectionStatus.value = 'connecting';        try {      this.ws = new WebSocket(url);            this.ws.onopen = () => {        console.log('WebSocket connected');        connectionStatus.value = 'connected';        this.reconnectAttempts = 0;        this.startHeartbeat();        this.flushMessageQueue();        this.authenticate();        this.dispatchEvent(new CustomEvent('connected'));      };      this.ws.onmessage = (event) => {        const data = JSON.parse(event.data);        this.handleMessage(data);      };      this.ws.onclose = () => {        console.log('WebSocket closed');        connectionStatus.value = 'disconnected';        this.stopHeartbeat();        this.attemptReconnect();      };      this.ws.onerror = (error) => {        console.error('WebSocket error:', error);        this.dispatchEvent(new CustomEvent('error', { detail: error }));      };    } catch (error) {      console.error('Failed to connect:', error);      connectionStatus.value = 'disconnected';    }  }  handleMessage(data) {    switch (data.type) {      case 'message':        addMessage({          id: data.id,          text: data.text,          userId: data.userId,          username: data.username,          avatar: data.avatar,          timestamp: data.timestamp,          attachments: data.attachments || []        }, true);        break;              case 'message_ack':        // 服务器确认收到消息        updateMessageStatus(data.originalId, 'sent');        break;              case 'typing':        if (data.userId !== currentUser.value?.id) {          setTyping(data.userId, {            name: data.username,            avatar: data.avatar          }, data.isTyping);        }        break;              case 'user_joined':      case 'user_left':        this.dispatchEvent(new CustomEvent('presence', { detail: data }));        break;              case 'error':        console.error('Server error:', data.message);        this.dispatchEvent(new CustomEvent('server_error', { detail: data }));        break;    }  }  sendMessage(text, attachments = []) {    const message = {      type: 'message',      id: crypto.randomUUID(),      text,      room: activeRoom.value,      timestamp: Date.now(),      attachments    };    // 乐观更新：立即显示在本地    addMessage({      ...message,      userId: currentUser.value.id,      username: currentUser.value.name,      avatar: currentUser.value.avatar    }, false);    if (connectionStatus.value === 'connected') {      this.ws.send(JSON.stringify(message));    } else {      // 离线队列      this.messageQueue.push(message);      updateMessageStatus(message.id, 'pending');    }    return message.id;  }  sendTyping(isTyping) {    if (connectionStatus.value !== 'connected') return;        this.ws.send(JSON.stringify({      type: 'typing',      isTyping,      room: activeRoom.value,      userId: currentUser.value?.id    }));  }  sendFileMetadata(fileInfo) {    this.ws.send(JSON.stringify({      type: 'file_upload',      ...fileInfo    }));  }  authenticate() {    if (currentUser.value) {      this.ws.send(JSON.stringify({        type: 'auth',        token: currentUser.value.token,        room: activeRoom.value      }));    }  }  flushMessageQueue() {    while (this.messageQueue.length > 0) {      const msg = this.messageQueue.shift();      this.ws.send(JSON.stringify(msg));    }  }  startHeartbeat() {    this.heartbeatInterval = setInterval(() => {      if (this.ws?.readyState === WebSocket.OPEN) {        this.ws.send(JSON.stringify({ type: 'ping' }));      }    }, 30000);  }  stopHeartbeat() {    clearInterval(this.heartbeatInterval);  }  attemptReconnect() {    if (this.reconnectAttempts >= this.maxReconnectAttempts) {      console.error('Max reconnection attempts reached');      this.dispatchEvent(new CustomEvent('reconnect_failed'));      return;    }    this.reconnectAttempts++;    const delay = this.reconnectDelay * Math.pow(2, this.reconnectAttempts - 1);        console.log(`Reconnecting in ${delay}ms... (attempt ${this.reconnectAttempts})`);        setTimeout(() => {      this.connect(this.ws.url);    }, delay);  }  disconnect() {    this.stopHeartbeat();    this.ws?.close();  }}export const wsService = new WebSocketService();
+
+4. 文件上传服务 (js/services/upload.js)
+import { setUploadProgress, removeUploadProgress } from '../store/chat-store.js';import { wsService } from './websocket.js';const CHUNK_SIZE = 1024 * 1024; // 1MB 分片const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB 限制export class UploadService {  constructor() {    this.uploads = new Map();  }  async uploadFile(file, onComplete) {    // 验证    if (file.size > MAX_FILE_SIZE) {      throw new Error(`文件大小超过限制 (${this.formatSize(MAX_FILE_SIZE)})`);    }    const fileId = crypto.randomUUID();    const chunks = Math.ceil(file.size / CHUNK_SIZE);        setUploadProgress(fileId, {      fileName: file.name,      fileSize: file.size,      loaded: 0,      total: chunks,      status: 'uploading',      percent: 0    });    try {      // 1. 获取上传凭证      const { uploadUrl, fileKey } = await this.getUploadUrl(fileId, file);            // 2. 分片上传      let uploadedChunks = 0;      for (let i = 0; i < chunks; i++) {        const start = i * CHUNK_SIZE;        const end = Math.min(start + CHUNK_SIZE, file.size);        const chunk = file.slice(start, end);                await this.uploadChunk(uploadUrl, chunk, i, chunks);                uploadedChunks++;        const percent = Math.round((uploadedChunks / chunks) * 100);                setUploadProgress(fileId, {          fileName: file.name,          fileSize: file.size,          loaded: uploadedChunks,          total: chunks,          status: 'uploading',          percent        });      }      // 3. 完成上传，通知服务器      const fileInfo = {        id: fileId,        name: file.name,        size: file.size,        type: file.type,        key: fileKey,        url: `${uploadUrl}/${fileKey}`      };      wsService.sendFileMetadata(fileInfo);            setUploadProgress(fileId, {        ...fileInfo,        status: 'completed',        percent: 100      });      // 延迟清理进度      setTimeout(() => removeUploadProgress(fileId), 3000);      if (onComplete) onComplete(fileInfo);      return fileInfo;    } catch (error) {      setUploadProgress(fileId, {        fileName: file.name,        status: 'error',        error: error.message      });      throw error;    }  }  async getUploadUrl(fileId, file) {    const response = await fetch('/api/upload/init', {      method: 'POST',      headers: { 'Content-Type': 'application/json' },      body: JSON.stringify({        fileId,        fileName: file.name,        fileSize: file.size,        contentType: file.type      })    });        if (!response.ok) throw new Error('获取上传地址失败');    return response.json();  }  async uploadChunk(baseUrl, chunk, index, total) {    const response = await fetch(`${baseUrl}/part`, {      method: 'PUT',      headers: {        'Content-Type': 'application/octet-stream',        'X-Chunk-Index': index,        'X-Chunk-Total': total      },      body: chunk    });        if (!response.ok) throw new Error(`上传分片 ${index} 失败`);    return response.json();  }  formatSize(bytes) {    const units = ['B', 'KB', 'MB', 'GB'];    let size = bytes;    let unitIndex = 0;    while (size >= 1024 && unitIndex < units.length - 1) {      size /= 1024;      unitIndex++;    }    return `${size.toFixed(2)} ${units[unitIndex]}`;  }  // 拖拽上传处理  handleDrop(files) {    return Promise.all(      Array.from(files).map(file => this.uploadFile(file))    );  }}export const uploadService = new UploadService();
+
+5. 虚拟滚动引擎 (js/utils/virtual-scroll.js)
+export class VirtualScroller {  constructor(container, options = {}) {    this.container = container;    this.itemHeight = options.itemHeight || 80; // 预估单项高度    this.overscan = options.overscan || 5; // 上下额外渲染数量    this.items = [];    this.visibleRange = { start: 0, end: 0 };    this.scrollTop = 0;    this.totalHeight = 0;        this.setupContainer();    this.attachListeners();  }  setupContainer() {    this.container.style.position = 'relative';    this.container.style.overflow = 'auto';        // 创建内容撑开容器    this.spacer = document.createElement('div');    this.spacer.style.height = '0px';    this.container.appendChild(this.spacer);        // 可视区域容器    this.viewport = document.createElement('div');    this.viewport.style.position = 'relative';    this.container.appendChild(this.viewport);  }  setItems(items) {    this.items = items;    this.calculateTotalHeight();    this.updateVisibleRange();  }  calculateTotalHeight() {    // 实际项目中应该根据每项实际高度计算    this.totalHeight = this.items.length * this.itemHeight;    this.spacer.style.height = `${this.totalHeight}px`;  }  attachListeners() {    let ticking = false;        this.container.addEventListener('scroll', () => {      this.scrollTop = this.container.scrollTop;            if (!ticking) {        requestAnimationFrame(() => {          this.updateVisibleRange();          ticking = false;        });        ticking = true;      }    });  }  updateVisibleRange() {    const containerHeight = this.container.clientHeight;        const startIdx = Math.max(0, Math.floor(this.scrollTop / this.itemHeight) - this.overscan);    const endIdx = Math.min(      this.items.length - 1,      Math.ceil((this.scrollTop + containerHeight) / this.itemHeight) + this.overscan    );        if (startIdx !== this.visibleRange.start || endIdx !== this.visibleRange.end) {      this.visibleRange = { start: startIdx, end: endIdx };      this.render();    }  }  render() {    const { start, end } = this.visibleRange;    const offsetY = start * this.itemHeight;        // 使用 DocumentFragment 批量更新    const fragment = document.createDocumentFragment();        for (let i = start; i <= end; i++) {      const item = this.items[i];      if (!item) continue;            const el = this.createItemElement(item, i);      el.style.position = 'absolute';      el.style.top = `${i * this.itemHeight}px`;      el.style.left = '0';      el.style.right = '0';      el.style.height = `${this.itemHeight}px`;            fragment.appendChild(el);    }        this.viewport.innerHTML = '';    this.viewport.style.transform = `translateY(${offsetY}px)`;    this.viewport.appendChild(fragment);  }  createItemElement(item, index) {    // 由外部提供或子类实现    const div = document.createElement('div');    div.textContent = item.text || `Item ${index}`;    return div;  }  scrollToIndex(index, behavior = 'smooth') {    const targetScroll = index * this.itemHeight;    this.container.scrollTo({ top: targetScroll, behavior });  }  scrollToBottom() {    this.scrollToIndex(this.items.length - 1);  }  destroy() {    // 清理  }}// 针对聊天优化的虚拟滚动（动态高度）export class ChatVirtualScroller extends VirtualScroller {  constructor(container, options) {    super(container, {      itemHeight: 60, // 最小高度      overscan: 10,      ...options    });    this.measuredHeights = new Map(); // 缓存实际测量高度  }  measureItemHeight(element, index) {    const height = element.getBoundingClientRect().height;    this.measuredHeights.set(index, height);    return height;  }  // 覆盖计算逻辑，支持动态高度  calculateTotalHeight() {    let total = 0;    for (let i = 0; i < this.items.length; i++) {      total += this.measuredHeights.get(i) || this.itemHeight;    }    this.totalHeight = total;    this.spacer.style.height = `${total}px`;  }}
+
+三、UI 组件实现
+1. 主应用容器 (js/components/chat-app.js)
+import { LitElement, html, css } from 'lit';import {   connectionStatus,   currentUser,  unreadCount,  activeRoom } from '../store/chat-store.js';import { wsService } from '../services/websocket.js';import './chat-list.js';import './chat-input.js';import './chat-typing.js';export class ChatApp extends LitElement {  static styles = css`    :host {      display: grid;      grid-template-areas:        "sidebar header"        "sidebar messages"        "sidebar input";      grid-template-columns: 260px 1fr;      grid-template-rows: auto 1fr auto;      height: 100vh;      background: var(--sl-color-neutral-50);      font-family: var(--sl-font-sans);    }    .sidebar {      grid-area: sidebar;      background: var(--sl-color-neutral-0);      border-right: 1px solid var(--sl-color-neutral-200);      display: flex;      flex-direction: column;      padding: var(--sl-spacing-medium);    }    .header {      grid-area: header;      display: flex;      align-items: center;      justify-content: space-between;      padding: var(--sl-spacing-medium) var(--sl-spacing-large);      background: var(--sl-color-neutral-0);      border-bottom: 1px solid var(--sl-color-neutral-200);      box-shadow: var(--sl-shadow-x-small);    }    .room-info {      display: flex;      align-items: center;      gap: var(--sl-spacing-medium);    }    .connection-status {      display: flex;      align-items: center;      gap: var(--sl-spacing-2x-small);      font-size: var(--sl-font-size-small);    }    .connection-status[data-status="connected"] {      color: var(--sl-color-success-600);    }    .connection-status[data-status="connecting"] {      color: var(--sl-color-warning-600);    }    .connection-status[data-status="disconnected"] {      color: var(--sl-color-danger-600);    }    .messages-area {      grid-area: messages;      position: relative;      overflow: hidden;      background: var(--sl-color-neutral-50);    }    .input-area {      grid-area: input;      background: var(--sl-color-neutral-0);      border-top: 1px solid var(--sl-color-neutral-200);      padding: var(--sl-spacing-medium) var(--sl-spacing-large);    }    .unread-badge {      position: absolute;      top: var(--sl-spacing-medium);      right: var(--sl-spacing-medium);      z-index: 10;    }    .room-list {      margin-top: var(--sl-spacing-medium);    }    .room-item {      display: flex;      align-items: center;      gap: var(--sl-spacing-small);      padding: var(--sl-spacing-small) var(--sl-spacing-medium);      border-radius: var(--sl-border-radius-medium);      cursor: pointer;      transition: background 0.2s;    }    .room-item:hover,    .room-item[active] {      background: var(--sl-color-neutral-100);    }  `;  static properties = {    status: { state: true },    user: { state: true },    unread: { state: true },    room: { state: true }  };  connectedCallback() {    super.connectedCallback();    this.unsubscribeStatus = connectionStatus.subscribe(s => this.status = s);    this.unsubscribeUser = currentUser.subscribe(u => this.user = u);    this.unsubscribeUnread = unreadCount.subscribe(u => this.unread = u);    this.unsubscribeRoom = activeRoom.subscribe(r => this.room = r);        // 连接 WebSocket    wsService.connect('wss://api.example.com/chat');  }  disconnectedCallback() {    super.disconnectedCallback();    this.unsubscribeStatus?.();    this.unsubscribeUser?.();    this.unsubscribeUnread?.();    this.unsubscribeRoom?.();    wsService.disconnect();  }  render() {    return html`      <aside class="sidebar">        <div class="user-profile">          <sl-avatar             image=${this.user?.avatar || ''}             label=${this.user?.name || 'Guest'}            style="--size: 3rem;"          ></sl-avatar>          <div>            <div class="font-bold">${this.user?.name || '未登录'}</div>            <div class="text-sm text-neutral-500">${this.user?.email || ''}</div>          </div>        </div>        <sl-divider></sl-divider>        <nav class="room-list">          <div class="room-item" ?active=${this.room === 'general'} @click=${() => this.switchRoom('general')}>            <sl-icon name="chat-dots"></sl-icon>            <span>综合讨论</span>            ${this.unread > 0 ? html`              <sl-badge variant="primary" pill>${this.unread}</sl-badge>            ` : ''}          </div>          <div class="room-item" @click=${() => this.switchRoom('tech')}>            <sl-icon name="code-square"></sl-icon>            <span>技术交流</span>          </div>        </nav>      </aside>      <header class="header">        <div class="room-info">          <sl-icon-button name="list" class="lg:hidden"></sl-icon-button>          <div>            <h1 class="text-lg font-bold"># ${this.room}</h1>            <div class="text-sm text-neutral-500">12 人在线</div>          </div>        </div>        <div class="connection-status" data-status=${this.status}>          <sl-icon             name=${this.getStatusIcon()}             style="font-size: 0.5rem;"          ></sl-icon>          <span>${this.getStatusText()}</span>        </div>      </header>      <main class="messages-area">        <chat-list></chat-list>                ${this.unread > 0 ? html`          <sl-badge             class="unread-badge"             variant="primary"             pill             @click=${this.scrollToBottom}          >            ${this.unread} 条新消息 ↓          </sl-badge>        ` : ''}                <chat-typing></chat-typing>      </main>      <footer class="input-area">        <chat-input></chat-input>      </footer>    `;  }  getStatusIcon() {    const icons = {      connected: 'check-circle-fill',      connecting: 'arrow-repeat',      disconnected: 'exclamation-circle-fill'    };    return icons[this.status] || 'question-circle';  }  getStatusText() {    const texts = {      connected: '已连接',      connecting: '连接中...',      disconnected: '已断开'    };    return texts[this.status] || '未知';  }  switchRoom(roomId) {    activeRoom.value = roomId;    wsService.sendMessage({ type: 'join_room', room: roomId });  }  scrollToBottom() {    this.shadowRoot.querySelector('chat-list')?.scrollToBottom();  }}customElements.define('chat-app', ChatApp);
+
+2. 虚拟滚动消息列表 (js/components/chat-list.js)
+import { LitElement, html, css } from 'lit';import { sortedMessages, messages } from '../store/chat-store.js';import { ChatVirtualScroller } from '../utils/virtual-scroll.js';import './chat-message.js';export class ChatList extends LitElement {  static styles = css`    :host {      display: block;      height: 100%;      overflow-y: auto;      position: relative;      scroll-behavior: smooth;    }    .empty-state {      display: flex;      flex-direction: column;      align-items: center;      justify-content: center;      height: 100%;      color: var(--sl-color-neutral-500);      gap: var(--sl-spacing-medium);    }    .date-divider {      text-align: center;      margin: var(--sl-spacing-medium) 0;      position: relative;    }    .date-divider::before {      content: '';      position: absolute;      left: 0;      right: 0;      top: 50%;      height: 1px;      background: var(--sl-color-neutral-200);    }    .date-divider span {      background: var(--sl-color-neutral-50);      padding: 0 var(--sl-spacing-medium);      position: relative;      font-size: var(--sl-font-size-small);      color: var(--sl-color-neutral-500);    }  `;  static properties = {    messageList: { state: true }  };  firstUpdated() {    this.scroller = new ChatVirtualScroller(this, {      itemHeight: 80,      overscan: 10    });        // 重写元素创建方法    this.scroller.createItemElement = (item, index) => {      const wrapper = document.createElement('div');            // 检查是否需要显示日期分隔线      if (this.shouldShowDateDivider(index)) {        const divider = document.createElement('div');        divider.className = 'date-divider';        divider.innerHTML = `<span>${this.formatDate(item.timestamp)}</span>`;        wrapper.appendChild(divider);      }            const msgEl = document.createElement('chat-message');      msgEl.message = item;      msgEl.isSelf = item.userId === currentUser.value?.id;      wrapper.appendChild(msgEl);            return wrapper;    };    // 订阅消息变化    this.unsubscribe = sortedMessages.subscribe(msgs => {      this.messageList = msgs;      this.scroller.setItems(msgs);            // 新消息自动滚动      if (this.shouldAutoScroll) {        setTimeout(() => this.scrollToBottom(), 0);      }    });    // 监听滚动，判断是否用户手动滚动    this.addEventListener('scroll', this.handleScroll);  }  shouldShowDateDivider(index) {    if (index === 0) return true;    const prev = this.messageList[index - 1];    const curr = this.messageList[index];    return !this.isSameDay(prev.timestamp, curr.timestamp);  }  isSameDay(t1, t2) {    const d1 = new Date(t1);    const d2 = new Date(t2);    return d1.toDateString() === d2.toDateString();  }  formatDate(timestamp) {    const date = new Date(timestamp);    const today = new Date();    const yesterday = new Date(today);    yesterday.setDate(yesterday.getDate() - 1);    if (date.toDateString() === today.toDateString()) return '今天';    if (date.toDateString() === yesterday.toDateString()) return '昨天';    return date.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' });  }  handleScroll = () => {    const { scrollTop, scrollHeight, clientHeight } = this;    const isAtBottom = scrollHeight - scrollTop - clientHeight < 100;    this.shouldAutoScroll = isAtBottom;  };  scrollToBottom() {    this.scroller?.scrollToBottom();  }  render() {    if (this.messageList?.length === 0) {      return html`        <div class="empty-state">          <sl-icon name="chat-square-text" style="font-size: 4rem;"></sl-icon>          <p>暂无消息，开始聊天吧</p>        </div>      `;    }    // 虚拟滚动由 JS 管理，这里只渲染容器    return html``;  }}customElements.define('chat-list', ChatList);
+
+3. 消息项组件 (js/components/chat-message.js)
+import { LitElement, html, css } from 'lit';export class ChatMessage extends LitElement {  static styles = css`    :host {      display: flex;      gap: var(--sl-spacing-small);      margin-bottom: var(--sl-spacing-medium);      animation: fadeIn 0.3s ease;    }    :host([is-self]) {      flex-direction: row-reverse;    }    @keyframes fadeIn {      from { opacity: 0; transform: translateY(10px); }      to { opacity: 1; transform: translateY(0); }    }    .avatar {      flex-shrink: 0;    }    .content {      max-width: 70%;      display: flex;      flex-direction: column;      align-items: flex-start;    }    :host([is-self]) .content {      align-items: flex-end;    }    .bubble {      background: var(--sl-color-neutral-100);      border-radius: var(--sl-border-radius-large);      padding: var(--sl-spacing-small) var(--sl-spacing-medium);      position: relative;      word-break: break-word;    }    :host([is-self]) .bubble {      background: var(--sl-color-primary-600);      color: white;    }    .username {      font-size: var(--sl-font-size-small);      font-weight: 600;      color: var(--sl-color-neutral-700);      margin-bottom: var(--sl-spacing-2x-small);    }    :host([is-self]) .username {      color: var(--sl-color-primary-100);    }    .text {      line-height: 1.5;      white-space: pre-wrap;    }    .attachments {      display: flex;      flex-wrap: wrap;      gap: var(--sl-spacing-small);      margin-top: var(--sl-spacing-small);    }    .attachment-image {      max-width: 300px;      max-height: 200px;      border-radius: var(--sl-border-radius-medium);      cursor: pointer;      transition: transform 0.2s;    }    .attachment-image:hover {      transform: scale(1.02);    }    .attachment-file {      display: flex;      align-items: center;      gap: var(--sl-spacing-small);      padding: var(--sl-spacing-small);      background: rgba(0,0,0,0.05);      border-radius: var(--sl-border-radius-medium);      cursor: pointer;    }    .meta {      display: flex;      align-items: center;      gap: var(--sl-spacing-2x-small);      margin-top: var(--sl-spacing-2x-small);      font-size: var(--sl-font-size-x-small);      color: var(--sl-color-neutral-500);    }    :host([is-self]) .meta {      color: var(--sl-color-primary-200);    }    .status-icon {      font-size: 0.75em;    }    .actions {      opacity: 0;      transition: opacity 0.2s;    }    :host(:hover) .actions {      opacity: 1;    }  `;  static properties = {    message: { type: Object },    isSelf: { type: Boolean, reflect: true }  };  render() {    const { message, isSelf } = this;    const statusIcon = this.getStatusIcon(message.status);    return html`      <div class="avatar">        <sl-avatar           image=${message.avatar}           label=${message.username}          style="--size: 2.5rem;"        ></sl-avatar>      </div>      <div class="content">        <div class="username">${message.username}</div>                <div class="bubble" part="bubble">          <div class="text">${message.text}</div>                    ${message.attachments?.length > 0 ? html`            <div class="attachments">              ${message.attachments.map(att => this.renderAttachment(att))}            </div>          ` : ''}        </div>        <div class="meta">          <time>${this.formatTime(message.timestamp)}</time>          ${isSelf ? html`            <sl-icon class="status-icon" name=${statusIcon}></sl-icon>          ` : ''}        </div>      </div>      <div class="actions">        <sl-dropdown>          <sl-button slot="trigger" size="small" caret>            <sl-icon name="three-dots-vertical"></sl-icon>          </sl-button>          <sl-menu>            <sl-menu-item @click=${this.handleReply}>              <sl-icon slot="prefix" name="reply"></sl-icon>              回复            </sl-menu-item>            <sl-menu-item @click=${this.handleCopy}>              <sl-icon slot="prefix" name="copy"></sl-icon>              复制文本            </sl-menu-item>            ${isSelf ? html`              <sl-divider></sl-divider>              <sl-menu-item variant="danger" @click=${this.handleDelete}>                <sl-icon slot="prefix" name="trash"></sl-icon>                撤回              </sl-menu-item>            ` : ''}          </sl-menu>        </sl-dropdown>      </div>    `;  }  renderAttachment(att) {    if (att.type?.startsWith('image/')) {      return html`        <img           class="attachment-image"           src=${att.url}           alt=${att.name}          @click=${() => this.previewImage(att.url)}          loading="lazy"        />      `;    }        return html`      <div class="attachment-file" @click=${() => this.downloadFile(att)}>        <sl-icon name="file-earmark" style="font-size: 1.5rem;"></sl-icon>        <div>          <div class="font-medium text-sm">${att.name}</div>          <div class="text-xs opacity-70">${this.formatSize(att.size)}</div>        </div>      </div>    `;  }  getStatusIcon(status) {    const icons = {      sending: 'arrow-clockwise',      sent: 'check',      delivered: 'check-all',      read: 'check-all',      error: 'exclamation-circle',      pending: 'clock'    };    return icons[status] || 'question';  }  formatTime(timestamp) {    return new Date(timestamp).toLocaleTimeString('zh-CN', {      hour: '2-digit',      minute: '2-digit'    });  }  formatSize(bytes) {    if (bytes < 1024) return bytes + ' B';    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';  }  handleReply() {    this.dispatchEvent(new CustomEvent('reply', {       detail: this.message,      bubbles: true,      composed: true    }));  }  handleCopy() {    navigator.clipboard.writeText(this.message.text);    // 显示提示  }  handleDelete() {    if (confirm('确定要撤回这条消息吗？')) {      this.dispatchEvent(new CustomEvent('recall', {         detail: this.message.id,        bubbles: true,        composed: true      }));    }  }  previewImage(url) {    // 使用 Shoelace Dialog 或 Lightbox    const dialog = document.createElement('sl-dialog');    dialog.label = '图片预览';    dialog.innerHTML = `<img src="${url}" style="width: 100%;">`;    document.body.appendChild(dialog);    dialog.show();    dialog.addEventListener('sl-after-hide', () => dialog.remove());  }  downloadFile(att) {    const a = document.createElement('a');    a.href = att.url;    a.download = att.name;    a.click();  }}customElements.define('chat-message', ChatMessage);
+
+4. 输入区组件（含文件上传）(js/components/chat-input.js)
+import { LitElement, html, css } from 'lit';import { uploadService } from '../services/upload.js';import { wsService } from '../services/websocket.js';import { uploadProgress } from '../store/chat-store.js';export class ChatInput extends LitElement {  static styles = css`    :host {      display: block;    }    .input-wrapper {      position: relative;      display: flex;      gap: var(--sl-spacing-small);      align-items: flex-end;    }    .textarea-wrapper {      flex: 1;      position: relative;    }    sl-textarea {      --sl-input-border-radius: var(--sl-border-radius-large);    }    .textarea-wrapper::part(base) {      min-height: 44px;      max-height: 120px;    }    .toolbar {      display: flex;      gap: var(--sl-spacing-2x-small);      padding: var(--sl-spacing-2x-small);      border-top: 1px solid var(--sl-color-neutral-200);    }    .upload-preview {      display: flex;      flex-wrap: wrap;      gap: var(--sl-spacing-small);      margin-bottom: var(--sl-spacing-small);    }    .upload-item {      position: relative;      width: 80px;      height: 80px;      border-radius: var(--sl-border-radius-medium);      overflow: hidden;      background: var(--sl-color-neutral-100);    }    .upload-item img {      width: 100%;      height: 100%;      object-fit: cover;    }    .upload-progress {      position: absolute;      bottom: 0;      left: 0;      right: 0;      background: rgba(0,0,0,0.7);      color: white;      font-size: var(--sl-font-size-x-small);      padding: 2px 4px;      text-align: center;    }    .remove-file {      position: absolute;      top: 2px;      right: 2px;      background: rgba(0,0,0,0.5);      color: white;      border: none;      border-radius: 50%;      width: 20px;      height: 20px;      cursor: pointer;      display: flex;      align-items: center;      justify-content: center;    }    .drop-zone {      position: absolute;      inset: 0;      background: var(--sl-color-primary-100);      border: 2px dashed var(--sl-color-primary-500);      border-radius: var(--sl-border-radius-large);      display: flex;      align-items: center;      justify-content: center;      opacity: 0;      pointer-events: none;      transition: opacity 0.2s;    }    .drop-zone[active] {      opacity: 0.9;      pointer-events: all;    }    .reply-preview {      display: flex;      align-items: center;      gap: var(--sl-spacing-small);      padding: var(--sl-spacing-small);      background: var(--sl-color-neutral-100);      border-radius: var(--sl-border-radius-medium);      margin-bottom: var(--sl-spacing-small);    }  `;  static properties = {    files: { state: true },    replyTo: { state: true },    isUploading: { state: true }  };  constructor() {    super();    this.files = [];    this.replyTo = null;  }  firstUpdated() {    this.textarea = this.shadowRoot.querySelector('sl-textarea');    this.setupDragDrop();  }  setupDragDrop() {    const dropZone = this.shadowRoot.querySelector('.drop-zone');        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {      this.addEventListener(eventName, (e) => {        e.preventDefault();        e.stopPropagation();      }, false);    });    this.addEventListener('dragenter', () => dropZone.setAttribute('active', ''));    this.addEventListener('dragleave', (e) => {      if (e.relatedTarget && !this.contains(e.relatedTarget)) {        dropZone.removeAttribute('active');      }    });        this.addEventListener('drop', (e) => {      dropZone.removeAttribute('active');      const files = Array.from(e.dataTransfer.files);      this.handleFiles(files);    });  }  render() {    return html`      ${this.replyTo ? html`        <div class="reply-preview">          <sl-icon name="reply-fill"></sl-icon>          <div class="flex-1 text-sm truncate">            回复 ${this.replyTo.username}: ${this.replyTo.text}          </div>          <sl-icon-button             name="x-lg"             size="small"            @click=${() => this.replyTo = null}          ></sl-icon-button>        </div>      ` : ''}      ${this.files.length > 0 ? html`        <div class="upload-preview">          ${this.files.map((file, index) => html`            <div class="upload-item">              ${file.type.startsWith('image/') ? html`                <img src=${URL.createObjectURL(file)} alt=${file.name} />              ` : html`                <div class="flex items-center justify-center h-full">                  <sl-icon name="file-earmark" style="font-size: 2rem;"></sl-icon>                </div>              `}                            ${file.progress ? html`                <div class="upload-progress">${file.progress}%</div>              ` : ''}                            <button class="remove-file" @click=${() => this.removeFile(index)}>                <sl-icon name="x-lg" style="font-size: 12px;"></sl-icon>              </button>            </div>          `)}        </div>      ` : ''}      <div class="input-wrapper">        <sl-dropdown>          <sl-button slot="trigger" variant="text" size="large">            <sl-icon name="plus-circle" style="font-size: 1.5rem;"></sl-icon>          </sl-button>          <sl-menu>            <sl-menu-item @click=${this.selectImage}>              <sl-icon slot="prefix" name="image"></sl-icon>              图片            </sl-menu-item>            <sl-menu-item @click=${this.selectFile}>              <sl-icon slot="prefix" name="file-earmark"></sl-icon>              文件            </sl-menu-item>          </sl-menu>        </sl-dropdown>        <div class="textarea-wrapper">          <sl-textarea            placeholder="输入消息... (Shift+Enter 换行)"            rows="1"            resize="auto"            @sl-keydown=${this.handleKeydown}            @sl-input=${this.handleInput}          ></sl-textarea>                    <div class="drop-zone">            <div class="text-center">              <sl-icon name="cloud-upload" style="font-size: 3rem;"></sl-icon>              <p>释放以上传文件</p>            </div>          </div>        </div>        <sl-button           variant="primary"           size="large"          circle          ?loading=${this.isUploading}          @click=${this.send}        >          <sl-icon name="send-fill"></sl-icon>        </sl-button>      </div>      <input         type="file"         id="fileInput"         hidden         multiple        @change=${this.handleFileSelect}      />    `;  }  handleKeydown(e) {    // Enter 发送，Shift+Enter 换行    if (e.key === 'Enter' && !e.shiftKey) {      e.preventDefault();      this.send();    }  }  handleInput(e) {    // 发送输入状态    wsService.sendTyping(e.target.value.length > 0);  }  selectImage() {    const input = this.shadowRoot.getElementById('fileInput');    input.accept = 'image/*';    input.click();  }  selectFile() {    const input = this.shadowRoot.getElementById('fileInput');    input.accept = '*/*';    input.click();  }  handleFileSelect(e) {    this.handleFiles(Array.from(e.target.files));    e.target.value = ''; // 重置，允许重复选择  }  handleFiles(files) {    // 验证文件大小和类型    const validFiles = files.filter(file => {      if (file.size > 100 * 1024 * 1024) {        alert(`文件 ${file.name} 超过 100MB 限制`);        return false;      }      return true;    });    this.files = [...this.files, ...validFiles.map(f => ({      file: f,      type: f.type,      name: f.name,      size: f.size,      progress: 0    }))];  }  removeFile(index) {    this.files = this.files.filter((_, i) => i !== index);  }  async send() {    const text = this.textarea.value.trim();    if (!text && this.files.length === 0) return;    this.isUploading = true;    try {      // 1. 先上传文件      const attachments = [];      for (let i = 0; i < this.files.length; i++) {        const fileInfo = this.files[i];                // 更新进度回调        const onProgress = (progress) => {          this.files = this.files.map((f, idx) =>             idx === i ? { ...f, progress } : f          );        };        const uploaded = await uploadService.uploadFile(fileInfo.file, onProgress);        attachments.push(uploaded);      }      // 2. 发送消息      wsService.sendMessage(text, attachments);      // 3. 清空      this.textarea.value = '';      this.files = [];      this.replyTo = null;      wsService.sendTyping(false);    } catch (error) {      console.error('发送失败:', error);      // 显示错误提示    } finally {      this.isUploading = false;    }  }}customElements.define('chat-input', ChatInput);
+
+5. 正在输入指示器 (js/components/chat-typing.js)
+import { LitElement, html, css } from 'lit';import { typingUsers } from '../store/chat-store.js';export class ChatTyping extends LitElement {  static styles = css`    :host {      display: block;      position: absolute;      bottom: var(--sl-spacing-medium);      left: var(--sl-spacing-medium);      z-index: 10;    }    .typing-bubble {      display: flex;      align-items: center;      gap: var(--sl-spacing-small);      background: var(--sl-color-neutral-0);      border: 1px solid var(--sl-color-neutral-200);      border-radius: var(--sl-border-radius-large);      padding: var(--sl-spacing-small) var(--sl-spacing-medium);      box-shadow: var(--sl-shadow-small);      animation: slideUp 0.3s ease;    }    @keyframes slideUp {      from { opacity: 0; transform: translateY(10px); }      to { opacity: 1; transform: translateY(0); }    }    .avatars {      display: flex;      margin-right: var(--sl-spacing-small);    }    .avatars sl-avatar {      --size: 1.5rem;      border: 2px solid white;      margin-left: -0.5rem;    }    .avatars sl-avatar:first-child {      margin-left: 0;    }    .dots {      display: flex;      gap: 4px;    }    .dot {      width: 6px;      height: 6px;      background: var(--sl-color-neutral-400);      border-radius: 50%;      animation: bounce 1.4s infinite ease-in-out both;    }    .dot:nth-child(1) { animation-delay: -0.32s; }    .dot:nth-child(2) { animation-delay: -0.16s; }    @keyframes bounce {      0%, 80%, 100% { transform: scale(0); }      40% { transform: scale(1); }    }    .text {      font-size: var(--sl-font-size-small);      color: var(--sl-color-neutral-600);    }  `;  static properties = {    users: { state: true }  };  connectedCallback() {    super.connectedCallback();    this.unsubscribe = typingUsers.subscribe(u => {      this.users = Array.from(u.values());    });  }  disconnectedCallback() {    super.disconnectedCallback();    this.unsubscribe?.();  }  render() {    if (this.users.length === 0) return html``;    const text = this.users.length === 1       ? `${this.users[0].name} 正在输入...`      : `${this.users[0].name} 和其他 ${this.users.length - 1} 人正在输入...`;    return html`      <div class="typing-bubble">        <div class="avatars">          ${this.users.slice(0, 3).map(u => html`            <sl-avatar image=${u.avatar} label=${u.name}></sl-avatar>          `)}        </div>        <div class="dots">          <div class="dot"></div>          <div class="dot"></div>          <div class="dot"></div>        </div>        <span class="text">${text}</span>      </div>    `;  }}customElements.define('chat-typing', ChatTyping);
+
+四、入口文件
+index.html
+<!DOCTYPE html><html lang="zh-CN"><head>  <meta charset="UTF-8">  <meta name="viewport" content="width=device-width, initial-scale=1.0">  <title>Web Components Chat</title>    <!-- Shoelace CSS -->  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.0/cdn/themes/light.css">  <link rel="stylesheet" href="css/tokens.css">    <style>    * { margin: 0; padding: 0; box-sizing: border-box; }    body { font-family: system-ui, -apple-system, sans-serif; }        /* 工具类 */    .flex { display: flex; }    .flex-1 { flex: 1; }    .items-center { align-items: center; }    .justify-end { justify-content: flex-end; }    .gap-small { gap: var(--sl-spacing-small); }    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }    .text-sm { font-size: var(--sl-font-size-small); }    .font-bold { font-weight: 600; }    .font-medium { font-weight: 500; }    .hidden { display: none; }    .lg\\:hidden { display: none; }    @media (max-width: 1024px) { .lg\\:hidden { display: block; } }  </style></head><body>  <chat-app></chat-app>  <!-- 模块入口 -->  <script type="module" src="js/main.js"></script></body></html>
+js/main.js
+// 导入 Shoelaceimport 'https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.0/cdn/shoelace.js';// 导入组件（自动注册）import './components/chat-app.js';// 设置当前用户（实际应从登录获取）import { currentUser } from './store/chat-store.js';currentUser.value = {  id: 'user-123',  name: '张三',  email: 'zhangsan@example.com',  avatar: 'https://api.dicebear.com/7.x/avataaars/svg?seed=zhangsan',  token: 'jwt-token-here'};// 注册 Shoelace 图标const { setBasePath } = await import('https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.0/cdn/utilities/base-path.js');setBasePath('https://cdn.jsdelivr.net/npm/@shoelace-style/shoelace@2.15.0/cdn/');
+
+五、关键技术总结
+
+这套方案完全基于浏览器原生能力，无需构建工具，可直接部署到任何静态服务器。

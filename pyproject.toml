@@ -1,0 +1,35 @@
+[project]
+name = "deepagent"
+version = "0.1.0"
+description = "AI Agent Tool - Similar to Claude Cowork"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "deepagents",
+    "langchain-openai",
+    "fastapi",
+    "uvicorn[standard]",
+    "websockets",
+    "httpx",
+    "ddgs",
+    "playwright",
+    "python-dotenv",
+    "pydantic-settings",
+    "beautifulsoup4",
+    "lxml",
+    "qdrant-client",
+    "openai",
+    "langgraph-checkpoint-sqlite>=3.0.3",
+    "langchain-tavily",
+    "langchain-qdrant",
+    "dingtalk-stream",
+    # 电脑操作 Agent
+    "pyautogui",
+    "pynput",
+    "pygetwindow",
+    "mss",
+    "pillow",
+]
+
+[tool.uv]
+package = false
